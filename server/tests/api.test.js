@@ -136,6 +136,50 @@ describe('Sweety API Integration Tests', () => {
         .set('Cookie', ['sweety_token=invalid.jwt.token']);
       expect(invalidTokenRes.status).toBe(401);
     });
+
+    test('returns JWT token on login/register and authenticates via Authorization Bearer header without cookies', async () => {
+      const registerRes = await request(app).post('/api/auth/register').send({
+        name: 'Bearer User',
+        email: 'bearer@example.com',
+        password: 'Password123',
+        confirmPassword: 'Password123',
+      });
+      expect(registerRes.status).toBe(201);
+      expect(typeof registerRes.body.token).toBe('string');
+      expect(registerRes.body.token.length).toBeGreaterThan(20);
+
+      const loginRes = await request(app).post('/api/auth/login').send({
+        email: 'bearer@example.com',
+        password: 'Password123',
+      });
+      expect(loginRes.status).toBe(200);
+      expect(typeof loginRes.body.token).toBe('string');
+      const token = loginRes.body.token;
+
+      // Authenticate strictly with Bearer header (no cookies)
+      const meRes = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${token}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.user.email).toBe('bearer@example.com');
+
+      const readingsRes = await request(app)
+        .get('/api/readings')
+        .set('Authorization', `Bearer ${token}`);
+      expect(readingsRes.status).toBe(200);
+      expect(readingsRes.body.readings).toEqual([]);
+
+      const reportRes = await request(app)
+        .get('/api/reports/daily')
+        .set('Authorization', `Bearer ${token}`);
+      expect(reportRes.status).toBe(200);
+
+      const badBearerRes = await request(app)
+        .get('/api/readings')
+        .set('Authorization', 'Bearer invalid.jwt.token');
+      expect(badBearerRes.status).toBe(401);
+      expect(badBearerRes.body.message).toMatch(/invalid or expired/i);
+    });
   });
 
   describe('Readings CRUD & Validations', () => {

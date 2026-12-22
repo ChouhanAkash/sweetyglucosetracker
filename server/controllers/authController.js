@@ -73,6 +73,7 @@ async function register(req, res, next) {
 
     return res.status(201).json({
       message: 'Account created successfully.',
+      token,
       user,
     });
   } catch (err) {
@@ -134,6 +135,7 @@ async function login(req, res, next) {
 
     return res.status(200).json({
       message: 'Logged in successfully.',
+      token,
       user,
     });
   } catch (err) {
