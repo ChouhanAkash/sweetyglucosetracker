@@ -10,30 +10,53 @@ const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5174')
+const normalizeOrigin = (origin) => origin.trim().replace(/\/+$/, '');
+
+const defaultAllowedOrigins = [
+  'https://sweetyglucosetracker-lilac.vercel.app',
+  'http://localhost:5174',
+];
+
+const envAllowedOrigins = (process.env.CLIENT_URL || '')
   .split(',')
-  .map((origin) => origin.trim())
+  .map(normalizeOrigin)
   .filter(Boolean);
 
+const allowedOrigins = new Set([
+  ...defaultAllowedOrigins.map(normalizeOrigin),
+  ...envAllowedOrigins,
+]);
+
 if (process.env.NODE_ENV !== 'production') {
-  for (const devOrigin of ['http://localhost:5173', 'http://localhost:5174']) {
-    if (!allowedOrigins.includes(devOrigin)) {
-      allowedOrigins.push(devOrigin);
-    }
-  }
+  allowedOrigins.add('http://localhost:5173');
 }
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error('Origin not allowed by CORS'));
-    },
-    credentials: true,
-  })
-);
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const normalizedOrigin = normalizeOrigin(origin);
+    const isAllowed = allowedOrigins.has(normalizedOrigin);
+
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(
+        `[CORS] Origin: ${normalizedOrigin} -> ${isAllowed ? 'ALLOWED' : 'BLOCKED'}`
+      );
+    }
+
+    if (isAllowed) {
+      return callback(null, true);
+    }
+
+    return callback(null, false);
+  },
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 app.use(express.json());
 app.use(cookieParser());
