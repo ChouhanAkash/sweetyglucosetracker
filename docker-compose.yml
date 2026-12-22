@@ -1,0 +1,114 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sweety-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sweety}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sweety_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-sweety_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/database/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sweety} -d ${POSTGRES_DB:-sweety_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sweety-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: sweety-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - sweety-net
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: sweety-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${DOCKER_NODE_ENV:-development}
+      PORT: 5001
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:5174}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sweety}:${POSTGRES_PASSWORD:-sweety_local_dev}@postgres:5432/${POSTGRES_DB:-sweety_db}
+      REDIS_URL: redis://redis:6379
+      REDIS_ENABLED: "true"
+      REPORT_CACHE_TTL_SECONDS: ${REPORT_CACHE_TTL_SECONDS:-300}
+      JWT_SECRET: ${JWT_SECRET:-replace_with_a_long_random_secret_in_production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+    ports:
+      - "5001:5001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sweety-net
+
+  worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: sweety-worker
+    restart: unless-stopped
+    command: ["node", "jobs/reminderWorker.js"]
+    environment:
+      NODE_ENV: ${DOCKER_NODE_ENV:-development}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sweety}:${POSTGRES_PASSWORD:-sweety_local_dev}@postgres:5432/${POSTGRES_DB:-sweety_db}
+      REDIS_URL: redis://redis:6379
+      REMINDER_CRON: ${REMINDER_CRON:-0 20 * * *}
+      REMINDER_RUN_ON_START: ${REMINDER_RUN_ON_START:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - sweety-net
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: sweety-frontend
+    restart: unless-stopped
+    ports:
+      - "5174:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - sweety-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  sweety-net:
+    driver: bridge
